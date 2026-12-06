@@ -243,6 +243,46 @@ RSpec.describe Fastlane::Actions::RustoreUploadAction do
         .to raise_error(FastlaneCore::Interface::FastlaneError, /update_priority/)
     end
 
+    it "rejects rollout_percentage with publish_type DELAYED before any request" do
+      stub_auth_success
+      expect do
+        Fastlane::FastFile.new.parse(<<~LANE).runner.execute(:test)
+          lane :test do
+            rustore_upload(
+              package_name:       '#{TEST_PACKAGE}',
+              key_id:             'test-key',
+              private_key:        #{rsa_pem.inspect},
+              aab_path:           '#{aab_file.path}',
+              publish_type:       'DELAYED',
+              release_date:       '2027-01-10T10:00:00+03:00',
+              rollout_percentage: 25
+            )
+          end
+        LANE
+      end.to raise_error(FastlaneCore::Interface::FastlaneError, /rollout_percentage.*DELAYED/)
+      expect(WebMock).not_to have_requested(:any, /rustore\.ru/)
+    end
+
+    it "accepts rollout_percentage with publish_type MANUAL" do
+      stub_full_workflow
+      expect do
+        Fastlane::FastFile.new.parse(<<~LANE).runner.execute(:test)
+          lane :test do
+            rustore_upload(
+              package_name:       '#{TEST_PACKAGE}',
+              key_id:             'test-key',
+              private_key:        #{rsa_pem.inspect},
+              aab_path:           '#{aab_file.path}',
+              publish_type:       'MANUAL',
+              rollout_percentage: 25
+            )
+          end
+        LANE
+      end.not_to raise_error
+      expect(WebMock).to have_requested(:post, api("application/#{TEST_PACKAGE}/version"))
+        .with(body: hash_including("publishType" => "MANUAL", "partialValue" => 25))
+    end
+
     it "rejects a non-positive upload_timeout" do
       expect { run_lane(", upload_timeout: 0") }
         .to raise_error(FastlaneCore::Interface::FastlaneError, /upload_timeout/)

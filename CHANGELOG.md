@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `update_priority` then logs a warning, because RuStore takes it only with
   the moderation request.
 
+### Fixed
+
+- `rollout_percentage` with `publish_type: "DELAYED"` now fails before any
+  request: RuStore allows partial publication only with `INSTANTLY` or
+  `MANUAL`, and the draft request was rejected by the API.
+
 ## [0.3.2] — 2026-11-01
 
 ### Added

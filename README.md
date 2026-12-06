@@ -113,7 +113,7 @@ You will get two values:
 | `moder_info` | `RUSTORE_MODER_INFO` | no | — | Notes for the RuStore moderator, e.g. test credentials (max 180 chars) |
 | `publish_type` | `RUSTORE_PUBLISH_TYPE` | no | `INSTANTLY` | `INSTANTLY` / `MANUAL` / `DELAYED` |
 | `release_date` | `RUSTORE_RELEASE_DATE` | no | — | ISO 8601 datetime, only for `DELAYED` |
-| `rollout_percentage` | `RUSTORE_ROLLOUT_PERCENTAGE` | no | — | Staged rollout: allowed values `5, 10, 25, 50, 75, 100` |
+| `rollout_percentage` | `RUSTORE_ROLLOUT_PERCENTAGE` | no | — | Staged rollout: allowed values `5, 10, 25, 50, 75, 100`; only with `INSTANTLY` or `MANUAL` |
 | `update_priority` | `RUSTORE_UPDATE_PRIORITY` | no | `0` | In-app update priority sent with the moderation request, `0`–`5` |
 | `submit_for_review` | `RUSTORE_SUBMIT_FOR_REVIEW` | no | `true` | `false` — stop before moderation and leave the draft to be submitted from RuStore Console; `update_priority` is then not sent |
 | `upload_timeout` | `RUSTORE_UPLOAD_TIMEOUT` | no | `900` | Seconds to wait for RuStore to answer an AAB/APK upload. RuStore checks the file (permissions, SDKs) before answering |
@@ -176,7 +176,7 @@ rustore_upload(
 | `publish_type` | Behaviour |
 |---|---|
 | `INSTANTLY` | RuStore auto-publishes after moderation passes (default) |
-| `DELAYED` | Scheduled publication via `release_date` in ISO 8601 |
+| `DELAYED` | Scheduled publication via `release_date` in ISO 8601; no `rollout_percentage` |
 | `MANUAL` | Moderation runs normally; publish manually from RuStore Console |
 
 The pipeline finishes immediately after submitting for moderation for all three types. With `submit_for_review: false` it does not submit at all: see [Upload without submitting](#upload-without-submitting-for-moderation).

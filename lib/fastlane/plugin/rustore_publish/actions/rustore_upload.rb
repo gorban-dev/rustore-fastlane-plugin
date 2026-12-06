@@ -12,6 +12,12 @@ module Fastlane
       def self.run(params)
         logger = RustorePublish::RustoreLogger.new(total_steps: TOTAL_STEPS)
 
+        # RuStore allows partial publication only with INSTANTLY or MANUAL;
+        # with DELAYED the draft request fails, so stop before any request.
+        if params[:rollout_percentage] && params[:publish_type] == "DELAYED"
+          UI.user_error!("rollout_percentage is not allowed with publish_type DELAYED: RuStore supports partial publication only with INSTANTLY or MANUAL. Remove rollout_percentage or change publish_type")
+        end
+
         # ── Step 1: Authentication ─────────────────────────────────────────────
         logger.step(1, "Authentication")
 
@@ -252,7 +258,7 @@ module Fastlane
           FastlaneCore::ConfigItem.new(
             key:         :rollout_percentage,
             env_name:    "RUSTORE_ROLLOUT_PERCENTAGE",
-            description: "Staged rollout: allowed values are 5, 10, 25, 50, 75, 100; omit for full rollout",
+            description: "Staged rollout: allowed values are 5, 10, 25, 50, 75, 100; omit for full rollout; not with DELAYED",
             type:        Integer,
             optional:    true,
             verify_block: proc { |v|
