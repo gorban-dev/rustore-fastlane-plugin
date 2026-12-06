@@ -36,6 +36,8 @@ The key comes from RuStore Console → Company → API RuStore, see [Setup](#set
 
 Плагин fastlane для публикации Android-приложений в RuStore из CI: создаёт черновик, загружает AAB и HMS APK, отправляет на модерацию. Работает через новый домен `public-api-m.rustore.ru`, на который RuStore переводит Public API; корневой сертификат Минцифры уже внутри плагина, ставить его на раннер не нужно. В логах CI видно, сколько шла отправка файла и сколько RuStore его проверял, а ошибки (таймаут, TLS, 504, новые чувствительные разрешения) приходят с подсказкой, что делать.
 
+Чтобы на модерацию отправлял человек, а не CI, есть `submit_for_review: false` (или `RUSTORE_SUBMIT_FOR_REVIEW=false`): плагин создаёт черновик, загружает сборки, задаёт процент раскатки и тип публикации и останавливается до модерации — отправить черновик можно кнопкой в RuStore Console.
+
 Для пробного прогона без выкладки есть `rustore_check`: получает токен и показывает последние версии приложения, ничего не загружая; 404 на списке версий считается успехом (ключ рабочий, версий через API пока нет).
 
 Установка — `fastlane add_plugin rustore_publish`, пример — в [Quick start](#quick-start) выше. Вопросы и баги — в [Issues](https://github.com/gorban-dev/rustore-fastlane-plugin/issues), можно на русском.
@@ -43,7 +45,7 @@ The key comes from RuStore Console → Company → API RuStore, see [Setup](#set
 ## Features
 
 - Upload **AAB** (Google/GMS, main artifact) and **APK** (Huawei/HMS, secondary) in a single version
-- Full publish workflow: authenticate → create draft (with publication settings) → upload files → submit for moderation
+- Full publish workflow: authenticate → create draft (with publication settings) → upload files → submit for moderation (or leave the draft for RuStore Console with `submit_for_review: false`)
 - The pipeline always finishes immediately after submission — no waiting for moderation
 - **GitLab CI** collapsible log sections (foldable blocks in Pipeline UI)
 - Staged rollout support (`rollout_percentage`)
@@ -111,8 +113,9 @@ You will get two values:
 | `moder_info` | `RUSTORE_MODER_INFO` | no | — | Notes for the RuStore moderator, e.g. test credentials (max 180 chars) |
 | `publish_type` | `RUSTORE_PUBLISH_TYPE` | no | `INSTANTLY` | `INSTANTLY` / `MANUAL` / `DELAYED` |
 | `release_date` | `RUSTORE_RELEASE_DATE` | no | — | ISO 8601 datetime, only for `DELAYED` |
-| `rollout_percentage` | `RUSTORE_ROLLOUT_PERCENTAGE` | no | — | Staged rollout: allowed values `5, 10, 25, 50, 75, 100` |
+| `rollout_percentage` | `RUSTORE_ROLLOUT_PERCENTAGE` | no | — | Staged rollout: allowed values `5, 10, 25, 50, 75, 100`; only with `INSTANTLY` or `MANUAL` |
 | `update_priority` | `RUSTORE_UPDATE_PRIORITY` | no | `0` | In-app update priority sent with the moderation request, `0`–`5` |
+| `submit_for_review` | `RUSTORE_SUBMIT_FOR_REVIEW` | no | `true` | `false` — stop before moderation and leave the draft to be submitted from RuStore Console; `update_priority` is then not sent |
 | `upload_timeout` | `RUSTORE_UPLOAD_TIMEOUT` | no | `900` | Seconds to wait for RuStore to answer an AAB/APK upload. RuStore checks the file (permissions, SDKs) before answering |
 
 ### Draft metadata (NEW — RuStore API v2)
@@ -173,10 +176,10 @@ rustore_upload(
 | `publish_type` | Behaviour |
 |---|---|
 | `INSTANTLY` | RuStore auto-publishes after moderation passes (default) |
-| `DELAYED` | Scheduled publication via `release_date` in ISO 8601 |
+| `DELAYED` | Scheduled publication via `release_date` in ISO 8601; no `rollout_percentage` |
 | `MANUAL` | Moderation runs normally; publish manually from RuStore Console |
 
-The pipeline finishes immediately after submitting for moderation for all three types.
+The pipeline finishes immediately after submitting for moderation for all three types. With `submit_for_review: false` it does not submit at all: see [Upload without submitting](#upload-without-submitting-for-moderation).
 
 ---
 
@@ -231,6 +234,29 @@ lane :deploy_rustore_scheduled do
   )
 end
 ```
+
+### Upload without submitting for moderation
+
+CI creates the draft, uploads the builds and sets rollout and publish type; a person sends it for moderation from RuStore Console.
+
+```ruby
+lane :upload_rustore_draft do
+  rustore_upload(
+    package_name:       "com.example.app",
+    key_id:             ENV["RUSTORE_KEY_ID"],
+    private_key:        ENV["RUSTORE_PRIVATE_KEY"],
+    aab_path:           "app/build/outputs/bundle/gmsRelease/app-gms-release.aab",
+    hms_apk_path:       "app/build/outputs/apk/hmsRelease/app-hms-release.apk",
+    publish_type:       "MANUAL",
+    rollout_percentage: 10,
+    submit_for_review:  false        # step 5 is skipped, no commit request
+  )
+end
+```
+
+- `update_priority` is sent only with the moderation request, so here it is ignored with a warning: set the priority in the Console when submitting.
+- The next run deletes this draft if it is still not submitted (step 2), as it does with any unsubmitted draft: the new build replaces the old one.
+- `publish_type: MANUAL` alone is a different thing: the build still goes to moderation, only the publication after it is manual.
 
 ### Combined with Gradle build
 

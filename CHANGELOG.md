@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.3] — 2026-12-06
+
+### Added
+
+- `rustore_upload` option `submit_for_review` (`RUSTORE_SUBMIT_FOR_REVIEW`,
+  default `true`). With `false` step 5 sends no `commit` request: the draft
+  with its builds, `publishType`, `partialValue` and other fields stays in
+  RuStore Console to be submitted for moderation by hand. A non-zero
+  `update_priority` then logs a warning, because RuStore takes it only with
+  the moderation request.
+
+### Fixed
+
+- `rollout_percentage` with `publish_type: "DELAYED"` now fails before any
+  request: RuStore allows partial publication only with `INSTANTLY` or
+  `MANUAL`, and the draft request was rejected by the API.
+
 ## [0.3.2] — 2026-11-01
 
 ### Added
@@ -129,6 +146,7 @@ First release published to RubyGems; no behaviour changes since 0.3.0.
   AAB and HMS APK, submit for moderation. Multi-file versions, staged rollout,
   scheduled releases, GitLab CI collapsible log sections.
 
+[0.3.3]: https://github.com/gorban-dev/rustore-fastlane-plugin/releases/tag/v0.3.3
 [0.3.2]: https://github.com/gorban-dev/rustore-fastlane-plugin/releases/tag/v0.3.2
 [0.3.1]: https://github.com/gorban-dev/rustore-fastlane-plugin/releases/tag/v0.3.1
 [0.3.0]: https://github.com/gorban-dev/rustore-fastlane-plugin/releases/tag/v0.3.0

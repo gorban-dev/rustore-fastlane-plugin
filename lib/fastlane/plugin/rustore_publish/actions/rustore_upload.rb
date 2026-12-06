@@ -12,6 +12,12 @@ module Fastlane
       def self.run(params)
         logger = RustorePublish::RustoreLogger.new(total_steps: TOTAL_STEPS)
 
+        # RuStore allows partial publication only with INSTANTLY or MANUAL;
+        # with DELAYED the draft request fails, so stop before any request.
+        if params[:rollout_percentage] && params[:publish_type] == "DELAYED"
+          UI.user_error!("rollout_percentage is not allowed with publish_type DELAYED: RuStore supports partial publication only with INSTANTLY or MANUAL. Remove rollout_percentage or change publish_type")
+        end
+
         # ── Step 1: Authentication ─────────────────────────────────────────────
         logger.step(1, "Authentication")
 
@@ -43,6 +49,7 @@ module Fastlane
         publish_type       = params[:publish_type]
         release_date       = params[:release_date]
         rollout_percentage = params[:rollout_percentage]
+        submit_for_review  = params[:submit_for_review]
 
         if release_date && publish_type != "DELAYED"
           logger.warning("release_date is set but publish_type is '#{publish_type}' — only used with DELAYED")
@@ -79,6 +86,7 @@ module Fastlane
           ["Rollout",        rollout_percentage ? "#{rollout_percentage}%" : "100%"],
           ["Release date",   release_date || "(not set)"],
           ["Update priority", params[:update_priority]],
+          ["Submit for review", submit_for_review ? "yes" : "no"],
           ["Upload timeout", "#{params[:upload_timeout]}s"]
         ])
 
@@ -156,6 +164,17 @@ module Fastlane
 
         # ── Step 5: Submit for moderation ─────────────────────────────────────
         logger.step(5, "Submitting for moderation")
+
+        unless submit_for_review
+          logger.info("Skipped — submit the draft for moderation from RuStore Console")
+          if params[:update_priority] != 0
+            logger.warning("update_priority=#{params[:update_priority]} is not sent: it goes only with the moderation request — set it in RuStore Console when submitting")
+          end
+          logger.finalize
+          UI.success("#{RustorePublish::RustoreLogger::PREFIX} All done! #{package_name} versionId=#{version_id} uploaded as a draft, not submitted for moderation.")
+          return
+        end
+
         client.submit_for_review(package_name: package_name, version_id: version_id, update_priority: params[:update_priority])
 
         case publish_type
@@ -239,7 +258,7 @@ module Fastlane
           FastlaneCore::ConfigItem.new(
             key:         :rollout_percentage,
             env_name:    "RUSTORE_ROLLOUT_PERCENTAGE",
-            description: "Staged rollout: allowed values are 5, 10, 25, 50, 75, 100; omit for full rollout",
+            description: "Staged rollout: allowed values are 5, 10, 25, 50, 75, 100; omit for full rollout; not with DELAYED",
             type:        Integer,
             optional:    true,
             verify_block: proc { |v|
@@ -254,6 +273,14 @@ module Fastlane
             type:          Integer,
             optional:      true,
             verify_block:  proc { |v| UI.user_error!("update_priority must be between 0 and 5") unless (0..5).cover?(v) }
+          ),
+          FastlaneCore::ConfigItem.new(
+            key:           :submit_for_review,
+            env_name:      "RUSTORE_SUBMIT_FOR_REVIEW",
+            description:   "Send the draft for moderation (commit); false leaves it as a draft to submit from RuStore Console",
+            default_value: true,
+            type:          Fastlane::Boolean,
+            optional:      true
           ),
 
           # ── Network ────────────────────────────────────────────────────────
@@ -407,6 +434,8 @@ module Fastlane
             - APK (Huawei/HMS build) as a secondary artifact (servicesType=HMS)
 
           The pipeline always finishes immediately after submitting for moderation.
+          With submit_for_review: false it stops before moderation and leaves the
+          draft (files, rollout, publish type) to be submitted from RuStore Console.
           Publication behaviour is controlled by publish_type:
             INSTANTLY — RuStore auto-publishes after moderation passes (default)
             DELAYED   — scheduled publication via release_date
@@ -452,6 +481,16 @@ module Fastlane
           '  aab_path:     "...",',
           '  publish_type: "DELAYED",',
           '  release_date: "2025-03-01T10:00:00+03:00"',
+          ')',
+          '',
+          '# Upload without submitting — a person sends the draft for moderation from RuStore Console',
+          'rustore_upload(',
+          '  package_name:       "com.example.app",',
+          '  key_id:             ENV["RUSTORE_KEY_ID"],',
+          '  private_key:        ENV["RUSTORE_PRIVATE_KEY"],',
+          '  aab_path:           "...",',
+          '  rollout_percentage: 10,',
+          '  submit_for_review:  false',
           ')'
         ].join("\n")
       end
