@@ -263,6 +263,55 @@ RSpec.describe Fastlane::Actions::RustoreUploadAction do
     end
   end
 
+  describe "submit_for_review" do
+    before { stub_full_workflow }
+
+    it "is true by default and has an env var" do
+      option = described_class.available_options.find { |o| o.key == :submit_for_review }
+      expect(option.default_value).to eq(true)
+      expect(option.env_name).to eq("RUSTORE_SUBMIT_FOR_REVIEW")
+    end
+
+    it "calls commit by default" do
+      run_lane
+      expect(WebMock).to have_requested(
+        :post, api("application/#{TEST_PACKAGE}/version/#{TEST_VERSION_ID}/commit?priorityUpdate=0")
+      )
+    end
+
+    context "when false" do
+      it "creates the draft, uploads the files and does not call commit" do
+        expect { run_lane(", submit_for_review: false") }.not_to raise_error
+        expect(WebMock).to have_requested(:post, api("application/#{TEST_PACKAGE}/version"))
+        expect(WebMock).to have_requested(:post, api("application/#{TEST_PACKAGE}/version/#{TEST_VERSION_ID}/aab"))
+        expect(WebMock).to have_requested(:post, /servicesType=HMS/).at_least_once
+        expect(WebMock).not_to have_requested(:post, /commit/)
+      end
+
+      it "logs the skipped step and reports a draft" do
+        expect(FastlaneCore::UI).to receive(:message).with(/Skipped — submit the draft for moderation from RuStore Console/)
+        expect(FastlaneCore::UI).to receive(:success).with(/versionId=#{TEST_VERSION_ID} uploaded as a draft/)
+        run_lane(", submit_for_review: false")
+      end
+
+      it "shows 'Submit for review: no' in the draft table" do
+        expect(FastlaneCore::UI).to receive(:message).with(/Submit for review\s+: no/)
+        run_lane(", submit_for_review: false")
+      end
+
+      it "warns that update_priority is not sent and does not call commit" do
+        expect(FastlaneCore::UI).to receive(:important).with(/update_priority=3 is not sent/)
+        run_lane(", submit_for_review: false, update_priority: 3")
+        expect(WebMock).not_to have_requested(:post, /commit/)
+      end
+
+      it "does not warn about update_priority when it is 0" do
+        expect(FastlaneCore::UI).not_to receive(:important).with(/update_priority/)
+        run_lane(", submit_for_review: false")
+      end
+    end
+  end
+
   describe "upload_timeout" do
     before { stub_full_workflow }
 
