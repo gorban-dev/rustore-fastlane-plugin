@@ -5,6 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.4] — 2026-12-19
+
+### Added
+
+- `rustore_submit` action: sends an existing draft for moderation. Finds the
+  current draft or takes `version_id` (`RUSTORE_VERSION_ID`), prints the draft
+  and the files RuStore holds for it, and stops before the request when the
+  draft has no files or the version is no longer a draft. Takes
+  `update_priority`. It never creates, deletes or uploads.
+- `rustore_upload` option `replace_draft` (`RUSTORE_REPLACE_DRAFT`, default
+  `true`). With `false` the run stops when a draft already exists and changes
+  nothing, so changes made to that draft in RuStore Console are not lost.
+- With `submit_for_review: false`, `rustore_upload` prints the files of the
+  draft as RuStore reports them (`GET /public/v2/.../version/{id}`).
+- `rustore_check` shows `publishType` and `partialValue` and marks a draft
+  without files.
+- Hints for the moderation errors `Packages for version ... Is not found`,
+  `Version must have at least one main non-HMS apk-file` and
+  `Version must have not only HMS apk-file`.
+
+### Fixed
+
+- `submit_for_review: false` promised that the draft could be submitted from
+  RuStore Console. It cannot: the Console shows files uploaded through the API
+  only after the draft is submitted, so the draft looks empty there and its
+  button refuses to submit. Step 5 and the README now say so and point to
+  `rustore_submit`.
+- Step 2 now says that replacing a draft discards the changes made to it in
+  RuStore Console.
+
 ## [0.3.3] — 2026-12-06
 
 ### Added
@@ -146,6 +176,7 @@ First release published to RubyGems; no behaviour changes since 0.3.0.
   AAB and HMS APK, submit for moderation. Multi-file versions, staged rollout,
   scheduled releases, GitLab CI collapsible log sections.
 
+[0.3.4]: https://github.com/gorban-dev/rustore-fastlane-plugin/releases/tag/v0.3.4
 [0.3.3]: https://github.com/gorban-dev/rustore-fastlane-plugin/releases/tag/v0.3.3
 [0.3.2]: https://github.com/gorban-dev/rustore-fastlane-plugin/releases/tag/v0.3.2
 [0.3.1]: https://github.com/gorban-dev/rustore-fastlane-plugin/releases/tag/v0.3.1

@@ -78,6 +78,21 @@ module Fastlane
         versions.find { |v| v["versionStatus"] == "DRAFT" }
       end
 
+      # GET /public/v2/application/{package}/version/{versionId}
+      # Reads one version with its files: `packages` (fileName, verCode,
+      # verName, size, isMainApk, servicesType), versionStatus, publishType.
+      # This is the only way to see the files of a draft: RuStore Console
+      # shows files uploaded through the API only after the draft is submitted.
+      #
+      # @param tolerant [Boolean] return nil and log a warning instead of failing
+      # @return [Hash, nil] the version as RuStore returns it
+      def version_details(package_name:, version_id:, tolerant: false)
+        path = "#{RustoreEndpoint::BASE_URL_V2}/application/#{package_name}/version/#{version_id}"
+        resp = get(path, tolerant: tolerant)
+        body = resp && resp["body"]
+        body.is_a?(Hash) ? body : nil
+      end
+
       # GET /application/{package}/version?page=0&size={page_size}
       # Reads the first page of the app's versions.
       #
@@ -144,7 +159,19 @@ module Fastlane
 
       # ── HTTP Helpers ─────────────────────────────────────────────────────────
 
-      def get(path, raise_not_found: false)
+      # @param tolerant [Boolean] for reads that only add information to the
+      #   log: a failure becomes a warning and nil instead of a failed lane
+      def get(path, raise_not_found: false, tolerant: false)
+        if tolerant
+          begin
+            resp = @conn.get(path) { |r| r.headers["Public-Token"] = @auth.token }
+          rescue Faraday::Error => e
+            @logger.warning("Could not read #{path}: #{e.message}")
+            return nil
+          end
+          return handle_response(resp, path, raise_error: false)
+        end
+
         resp = with_network_errors(path) do
           @conn.get(path) { |r| r.headers["Public-Token"] = @auth.token }
         end
@@ -308,6 +335,10 @@ module Fastlane
         text = message.to_s
         return "Upload the file in RuStore Console, fill in the permission declaration and submit the draft from there" if text.include?("new sensitive permissions")
         return "Remove the listed permissions from the build and upload it again" if text.include?("illegal permissions")
+        return "The draft has no APK or AAB — upload the builds with rustore_upload before submitting" if text.include?("Packages for version")
+        if text.include?("main non-HMS") || text.include?("not only HMS")
+          return "The draft needs a main file that is not HMS — upload an AAB or a main APK with rustore_upload"
+        end
 
         case status
         when 401 then "Token is invalid or expired — check key_id and private_key"

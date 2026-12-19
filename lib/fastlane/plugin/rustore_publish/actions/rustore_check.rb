@@ -55,9 +55,13 @@ module Fastlane
       end
 
       def self.format_version(version)
-        %w[versionId versionName versionCode versionStatus]
-          .map { |field| "#{field}=#{version[field]}" }
-          .join(" ")
+        line = %w[versionId versionName versionCode versionStatus publishType partialValue]
+               .map { |field| "#{field}=#{version[field]}" }
+               .join(" ")
+        # RuStore fills versionName and versionCode from the uploaded file
+        no_files = version["versionStatus"] == "DRAFT" &&
+                   version["versionName"].to_s.empty? && version["versionCode"].to_s.empty?
+        no_files ? "#{line} — файлов нет" : line
       end
 
       # ── Parameter definitions ────────────────────────────────────────────────
@@ -73,7 +77,8 @@ module Fastlane
       def self.details
         <<~DETAILS
           Gets a token and reads the first page of the app's versions from the
-          RuStore Public API, then logs up to 5 latest of them.
+          RuStore Public API, then logs up to 5 latest of them with their status,
+          publish type and rollout. A draft without files is marked.
 
           HTTP 404 on the version list counts as success: the key is valid and
           covers the package, but RuStore opens the versions API only after the

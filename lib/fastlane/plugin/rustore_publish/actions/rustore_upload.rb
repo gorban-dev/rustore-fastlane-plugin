@@ -1,6 +1,7 @@
 require "fastlane/action"
 require_relative "../helper/rustore_auth"
 require_relative "../helper/rustore_client"
+require_relative "../helper/rustore_format"
 require_relative "../helper/rustore_logger"
 require_relative "../helper/rustore_options"
 
@@ -39,7 +40,16 @@ module Fastlane
         existing = client.find_existing_draft(package_name: package_name)
         if existing
           draft_id = existing["publishId"] || existing["versionId"]
-          logger.warning("Found existing draft (id=#{draft_id}) — deleting it")
+          unless params[:replace_draft]
+            logger.error(
+              "Draft #{draft_id} already exists and replace_draft is false — nothing was changed",
+              hint: "Submit it with rustore_submit(version_id: #{draft_id}), or delete it in RuStore Console and rerun"
+            )
+          end
+          logger.warning(
+            "Found existing draft (id=#{draft_id}) — replacing it; " \
+            "changes made to it in RuStore Console (screenshots, texts) are lost"
+          )
           client.delete_draft(package_name: package_name, version_id: draft_id)
           logger.info("Existing draft deleted")
         end
@@ -166,12 +176,20 @@ module Fastlane
         logger.step(5, "Submitting for moderation")
 
         unless submit_for_review
-          logger.info("Skipped — submit the draft for moderation from RuStore Console")
+          logger.info("Skipped — the draft is not submitted")
+          log_draft_files(client, logger, package_name, version_id)
+          logger.warning(
+            "Files uploaded through the API are not shown in RuStore Console until the draft is submitted, " \
+            "so the Console button cannot submit this draft. Submit it with rustore_submit(version_id: #{version_id})"
+          )
           if params[:update_priority] != 0
-            logger.warning("update_priority=#{params[:update_priority]} is not sent: it goes only with the moderation request — set it in RuStore Console when submitting")
+            logger.warning("update_priority=#{params[:update_priority]} is not sent: it goes only with the moderation request — pass it to rustore_submit")
           end
           logger.finalize
-          UI.success("#{RustorePublish::RustoreLogger::PREFIX} All done! #{package_name} versionId=#{version_id} uploaded as a draft, not submitted for moderation.")
+          UI.success(
+            "#{RustorePublish::RustoreLogger::PREFIX} All done! #{package_name} versionId=#{version_id} uploaded as a draft, " \
+            "not submitted for moderation — submit it with rustore_submit."
+          )
           return
         end
 
@@ -277,7 +295,15 @@ module Fastlane
           FastlaneCore::ConfigItem.new(
             key:           :submit_for_review,
             env_name:      "RUSTORE_SUBMIT_FOR_REVIEW",
-            description:   "Send the draft for moderation (commit); false leaves it as a draft to submit from RuStore Console",
+            description:   "Send the draft for moderation (commit); false leaves it as a draft to submit later with rustore_submit",
+            default_value: true,
+            type:          Fastlane::Boolean,
+            optional:      true
+          ),
+          FastlaneCore::ConfigItem.new(
+            key:           :replace_draft,
+            env_name:      "RUSTORE_REPLACE_DRAFT",
+            description:   "Replace an existing draft with the new one; false stops when a draft exists, so changes made to it in RuStore Console are not lost",
             default_value: true,
             type:          Fastlane::Boolean,
             optional:      true
@@ -435,7 +461,12 @@ module Fastlane
 
           The pipeline always finishes immediately after submitting for moderation.
           With submit_for_review: false it stops before moderation and leaves the
-          draft (files, rollout, publish type) to be submitted from RuStore Console.
+          draft (files, rollout, publish type) to be submitted with rustore_submit.
+          RuStore Console does not show files uploaded through the API until the
+          draft is submitted, so the Console button cannot submit such a draft.
+
+          An existing draft is replaced, together with any changes made to it in
+          RuStore Console; replace_draft: false stops instead.
           Publication behaviour is controlled by publish_type:
             INSTANTLY — RuStore auto-publishes after moderation passes (default)
             DELAYED   — scheduled publication via release_date
@@ -483,7 +514,7 @@ module Fastlane
           '  release_date: "2025-03-01T10:00:00+03:00"',
           ')',
           '',
-          '# Upload without submitting — a person sends the draft for moderation from RuStore Console',
+          '# Upload without submitting — the draft is sent for moderation later with rustore_submit',
           'rustore_upload(',
           '  package_name:       "com.example.app",',
           '  key_id:             ENV["RUSTORE_KEY_ID"],',
@@ -515,6 +546,21 @@ module Fastlane
             hint: "Make sure you passed the correct file path"
           )
         end
+      end
+
+      # Prints the files RuStore holds for the draft. RuStore Console does not
+      # show them before submission, so this is the proof that they are there.
+      def self.log_draft_files(client, logger, package_name, version_id)
+        details = client.version_details(package_name: package_name, version_id: version_id, tolerant: true)
+        packages = details && details["packages"]
+        return unless packages.is_a?(Array)
+
+        if packages.empty?
+          logger.warning("RuStore reports no files in draft #{version_id}, although the uploads were accepted")
+          return
+        end
+        logger.info("Files in draft #{version_id}, as RuStore reports them:")
+        logger.table(packages.map { |package| ["File", RustorePublish::RustoreFormat.package(package)] })
       end
 
       def self.normalize_developer_contacts(contacts)

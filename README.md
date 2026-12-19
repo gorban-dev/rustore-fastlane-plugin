@@ -9,7 +9,7 @@
 
 Fastlane plugin for publishing Android applications to [RuStore](https://rustore.ru) — the Russian app store — via the [RuStore Public API](https://www.rustore.ru/help/work-with-rustore-api/api-upload-publication-app). Uses the new `public-api-m.rustore.ru` domain with the Russian Trusted Root CA bundled, so nothing has to be installed on the runner.
 
-Gem: `fastlane-plugin-rustore_publish` · Actions: `rustore_upload`, `rustore_check`
+Gem: `fastlane-plugin-rustore_publish` · Actions: `rustore_upload`, `rustore_submit`, `rustore_check`
 
 ## Quick start
 
@@ -36,7 +36,7 @@ The key comes from RuStore Console → Company → API RuStore, see [Setup](#set
 
 Плагин fastlane для публикации Android-приложений в RuStore из CI: создаёт черновик, загружает AAB и HMS APK, отправляет на модерацию. Работает через новый домен `public-api-m.rustore.ru`, на который RuStore переводит Public API; корневой сертификат Минцифры уже внутри плагина, ставить его на раннер не нужно. В логах CI видно, сколько шла отправка файла и сколько RuStore его проверял, а ошибки (таймаут, TLS, 504, новые чувствительные разрешения) приходят с подсказкой, что делать.
 
-Чтобы на модерацию отправлял человек, а не CI, есть `submit_for_review: false` (или `RUSTORE_SUBMIT_FOR_REVIEW=false`): плагин создаёт черновик, загружает сборки, задаёт процент раскатки и тип публикации и останавливается до модерации — отправить черновик можно кнопкой в RuStore Console.
+Чтобы на модерацию отправлял человек, а не CI, есть `submit_for_review: false` (или `RUSTORE_SUBMIT_FOR_REVIEW=false`): плагин создаёт черновик, загружает сборки, задаёт процент раскатки и тип публикации и останавливается до модерации. Отправляет такой черновик действие `rustore_submit`, например из ручной джобы CI. Кнопкой в RuStore Console его отправить нельзя: файлы, загруженные через API, консоль показывает только после отправки на модерацию — так устроен RuStore.
 
 Для пробного прогона без выкладки есть `rustore_check`: получает токен и показывает последние версии приложения, ничего не загружая; 404 на списке версий считается успехом (ключ рабочий, версий через API пока нет).
 
@@ -45,12 +45,12 @@ The key comes from RuStore Console → Company → API RuStore, see [Setup](#set
 ## Features
 
 - Upload **AAB** (Google/GMS, main artifact) and **APK** (Huawei/HMS, secondary) in a single version
-- Full publish workflow: authenticate → create draft (with publication settings) → upload files → submit for moderation (or leave the draft for RuStore Console with `submit_for_review: false`)
+- Full publish workflow: authenticate → create draft (with publication settings) → upload files → submit for moderation (or leave the draft with `submit_for_review: false` and send it later with `rustore_submit`)
 - The pipeline always finishes immediately after submission — no waiting for moderation
 - **GitLab CI** collapsible log sections (foldable blocks in Pipeline UI)
 - Staged rollout support (`rollout_percentage`)
 - Scheduled publishing (`DELAYED` + `release_date`)
-- Auto-cleanup of existing drafts before creating a new one
+- Auto-cleanup of existing drafts before creating a new one; `replace_draft: false` stops instead of replacing
 - JWE token auto-refresh (900 s TTL)
 - Works with the `public-api-m.rustore.ru` domain; the Russian Trusted Root CA is bundled, nothing to install on the runner
 - CI-friendly upload logs: send time, a heartbeat while RuStore checks the file, response time, detected permissions and SDKs
@@ -115,7 +115,8 @@ You will get two values:
 | `release_date` | `RUSTORE_RELEASE_DATE` | no | — | ISO 8601 datetime, only for `DELAYED` |
 | `rollout_percentage` | `RUSTORE_ROLLOUT_PERCENTAGE` | no | — | Staged rollout: allowed values `5, 10, 25, 50, 75, 100`; only with `INSTANTLY` or `MANUAL` |
 | `update_priority` | `RUSTORE_UPDATE_PRIORITY` | no | `0` | In-app update priority sent with the moderation request, `0`–`5` |
-| `submit_for_review` | `RUSTORE_SUBMIT_FOR_REVIEW` | no | `true` | `false` — stop before moderation and leave the draft to be submitted from RuStore Console; `update_priority` is then not sent |
+| `submit_for_review` | `RUSTORE_SUBMIT_FOR_REVIEW` | no | `true` | `false` — stop before moderation and leave the draft to be submitted with [`rustore_submit`](#submit-a-draft-rustore_submit); `update_priority` is then not sent |
+| `replace_draft` | `RUSTORE_REPLACE_DRAFT` | no | `true` | `false` — stop with an error when a draft already exists instead of replacing it |
 | `upload_timeout` | `RUSTORE_UPLOAD_TIMEOUT` | no | `900` | Seconds to wait for RuStore to answer an AAB/APK upload. RuStore checks the file (permissions, SDKs) before answering |
 
 ### Draft metadata (NEW — RuStore API v2)
@@ -237,7 +238,7 @@ end
 
 ### Upload without submitting for moderation
 
-CI creates the draft, uploads the builds and sets rollout and publish type; a person sends it for moderation from RuStore Console.
+CI creates the draft, uploads the builds and sets rollout and publish type. The draft is sent for moderation later with [`rustore_submit`](#submit-a-draft-rustore_submit), e.g. from a manual CI job after a person has changed screenshots or texts in RuStore Console.
 
 ```ruby
 lane :upload_rustore_draft do
@@ -252,10 +253,19 @@ lane :upload_rustore_draft do
     submit_for_review:  false        # step 5 is skipped, no commit request
   )
 end
+
+lane :submit_rustore_draft do
+  rustore_submit(
+    package_name: "com.example.app",
+    key_id:       ENV["RUSTORE_KEY_ID"],
+    private_key:  ENV["RUSTORE_PRIVATE_KEY"]
+  )
+end
 ```
 
-- `update_priority` is sent only with the moderation request, so here it is ignored with a warning: set the priority in the Console when submitting.
-- The next run deletes this draft if it is still not submitted (step 2), as it does with any unsubmitted draft: the new build replaces the old one.
+- **The Console button cannot submit this draft.** RuStore Console shows a draft created through the API at once, but the files uploaded through the API appear there only after the draft is submitted ([RuStore docs](https://www.rustore.ru/help/work-with-rustore-api/api-upload-publication-app)). In the Console the draft looks empty and "Send for moderation" answers that there is no APK or AAB. The files are there: `rustore_upload` prints them at step 5, as RuStore reports them.
+- `update_priority` is sent only with the moderation request, so here it is ignored with a warning: pass it to `rustore_submit`.
+- The next `rustore_upload` run replaces this draft if it is still not submitted (step 2), and changes made to it in the Console are lost with it. With `replace_draft: false` the run stops instead and changes nothing.
 - `publish_type: MANUAL` alone is a different thing: the build still goes to moderation, only the publication after it is manual.
 
 ### Combined with Gradle build
@@ -278,6 +288,59 @@ end
 
 ---
 
+## Submit a draft (`rustore_submit`)
+
+Sends an existing draft for moderation: the same request as step 5 of `rustore_upload`, as a separate action. It only submits: it never creates, deletes or uploads.
+
+```ruby
+lane :submit_rustore do
+  rustore_submit(
+    package_name: "com.example.app",
+    key_id:       ENV["RUSTORE_KEY_ID"],
+    private_key:  ENV["RUSTORE_PRIVATE_KEY"]  # or private_key_path:
+  )
+end
+```
+
+| Parameter | Env var | Required | Default | Description |
+|---|---|---|---|---|
+| `package_name`, `key_id`, `private_key` / `private_key_path` | as in `rustore_upload` | yes | — | Same credentials |
+| `version_id` | `RUSTORE_VERSION_ID` | no | current draft | `versionId` printed by `rustore_upload`; without it the action finds the draft itself |
+| `update_priority` | `RUSTORE_UPDATE_PRIORITY` | no | `0` | In-app update priority, `0`–`5` |
+
+```
+[RuStore]   Package         : com.example.app
+[RuStore]   Version ID      : 2065020619
+[RuStore]   Version name    : 3.0.0
+[RuStore]   Publish type    : INSTANTLY
+[RuStore]   Rollout         : 25%
+[RuStore]   Update priority : 0
+[RuStore]   File            : app-gms-release.aab — versionCode=300, 38.5 MB, main
+[RuStore]   File            : app-hms-release.apk — versionCode=300, 59.5 MB, secondary, HMS
+[RuStore] ✓ Submitted for moderation
+```
+
+| Situation | Behaviour |
+|---|---|
+| No `version_id` and no draft | Fails: nothing to submit |
+| RuStore reports no files in the draft | Fails before the moderation request |
+| The version is no longer a draft | Fails with its status |
+| RuStore does not return the version details | Warns and submits: RuStore checks the files itself |
+| RuStore rejects the request | Fails with the RuStore message and a hint |
+
+Returns the `versionId`. A manual GitLab CI job:
+
+```yaml
+submit rustore:
+  stage: deploy
+  when: manual
+  needs: ["deploy to rustore"]
+  script:
+    - bundle exec fastlane submit_rustore
+```
+
+---
+
 ## Check access (`rustore_check`)
 
 A dry run for CI: gets a token, reads the first page of the app's versions and logs up to 5 latest of them. Creates, deletes and uploads nothing, and does not touch drafts. Use it to verify that the key in CI works and covers the package before a real release.
@@ -294,14 +357,15 @@ end
 
 ```
 [RuStore] ✓ JWE token obtained
-[RuStore] versionId=1234 versionName=2.4.0 versionCode=240 versionStatus=ACTIVE
-[RuStore] versionId=1201 versionName=2.3.1 versionCode=231 versionStatus=PREVIOUS_ACTIVE
-[RuStore] ✓ RuStore OK — ключ рабочий, версий: 2
+[RuStore] versionId=1240 versionName= versionCode= versionStatus=DRAFT publishType=INSTANTLY partialValue=25 — файлов нет
+[RuStore] versionId=1234 versionName=2.4.0 versionCode=240 versionStatus=ACTIVE publishType=INSTANTLY partialValue=100
+[RuStore] versionId=1201 versionName=2.3.1 versionCode=231 versionStatus=PREVIOUS_ACTIVE publishType=INSTANTLY partialValue=100
+[RuStore] ✓ RuStore OK — ключ рабочий, версий: 3
 ```
 
 | Result | Behaviour |
 |---|---|
-| Versions found | Logs up to 5 latest, returns the Array of version Hashes |
+| Versions found | Logs up to 5 latest with status, publish type and rollout; a draft without `versionName` and `versionCode` is marked `файлов нет`. Returns the Array of version Hashes |
 | Empty list | Success, returns `[]` |
 | HTTP 404 on the version list | Success: the key is valid and covers the package, but RuStore opens the versions API only after the first publication from RuStore Console. Returns `[]` |
 | `private_key` and `private_key_path` both missing or blank | Fails before any request: `RuStore: private_key или private_key_path не задан` |
@@ -534,6 +598,10 @@ bundle exec fastlane deploy_rustore --verbose
 | `TLS handshake with public-api-m.rustore.ru failed` | Certificate chain not trusted, often a TLS-inspecting proxy | Check the proxy and `SSL_CERT_FILE` on the runner |
 | `Could not connect to public-api-m.rustore.ru` | DNS, proxy or firewall | Check network access from the runner to port 443 |
 | `APK/AAB contains new sensitive permissions` | The build declares new sensitive permissions | Upload the file in RuStore Console and fill in the permission declaration |
+| `Draft ... already exists and replace_draft is false` | A draft is waiting to be submitted | Submit it with `rustore_submit`, or delete it in RuStore Console and rerun |
+| `... has no draft to submit` | `rustore_submit` found no draft | Run `rustore_upload(submit_for_review: false)` first, or pass `version_id` |
+| `Draft ... has no APK or AAB` / `Packages for version ... Is not found` | The draft has no files | Upload the builds with `rustore_upload` |
+| The draft is empty in RuStore Console after `rustore_upload` | The Console hides files uploaded through the API until the draft is submitted | Nothing is lost: submit the draft with `rustore_submit` |
 
 ---
 
