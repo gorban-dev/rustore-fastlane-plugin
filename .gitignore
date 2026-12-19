@@ -91,3 +91,6 @@ fastlane/test_output/
 
 # Playwright MCP snapshots and console logs
 .playwright-mcp/
+
+# Task specs, local only
+docs/tz/
