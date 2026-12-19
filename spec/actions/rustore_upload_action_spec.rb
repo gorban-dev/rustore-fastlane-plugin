@@ -12,6 +12,17 @@ RSpec.describe Fastlane::Actions::RustoreUploadAction do
     "#{RUSTORE_API_BASE}/#{path}"
   end
 
+  def details_url(version_id = TEST_VERSION_ID)
+    "https://public-api-m.rustore.ru/public/v2/application/#{TEST_PACKAGE}/version/#{version_id}"
+  end
+
+  def stub_details(body, status: 200)
+    stub_request(:get, details_url)
+      .to_return(status: status,
+                 body: JSON.generate(status == 200 ? { code: "OK", body: body } : { code: "ERROR", message: "Not found" }),
+                 headers: { "Content-Type" => "application/json" })
+  end
+
   def stub_full_workflow
     stub_auth_success
 
@@ -19,6 +30,13 @@ RSpec.describe Fastlane::Actions::RustoreUploadAction do
       .to_return(status: 200,
                  body: JSON.generate({ code: "OK", body: { content: [] } }),
                  headers: { "Content-Type" => "application/json" })
+    stub_details({
+      "versionId" => TEST_VERSION_ID, "versionStatus" => "DRAFT",
+      "packages" => [
+        { "fileName" => "release.aab", "verCode" => 300, "size" => 40_370_176, "isMainApk" => true, "servicesType" => "Unknown" },
+        { "fileName" => "hms.apk", "verCode" => 300, "size" => 62_390_272, "isMainApk" => false, "servicesType" => "HMS" }
+      ]
+    })
 
     stub_request(:post, api("application/#{TEST_PACKAGE}/version"))
       .to_return(status: 200,
@@ -196,18 +214,51 @@ RSpec.describe Fastlane::Actions::RustoreUploadAction do
                    headers: { "Content-Type" => "application/json" })
     end
 
-    it "deletes the existing draft before creating a new one" do
+    def run_with_existing_draft(extra = "")
       Fastlane::FastFile.new.parse(<<~LANE).runner.execute(:test)
         lane :test do
           rustore_upload(
             package_name: '#{TEST_PACKAGE}',
             key_id:       'test-key',
             private_key:  #{rsa_pem.inspect},
-            aab_path:     '#{aab_file.path}'
+            aab_path:     '#{aab_file.path}'#{extra}
           )
         end
       LANE
+    end
+
+    it "deletes the existing draft before creating a new one" do
+      run_with_existing_draft
       expect(WebMock).to have_requested(:delete, api("application/#{TEST_PACKAGE}/version/99"))
+    end
+
+    it "warns that changes made to the draft in RuStore Console are lost" do
+      run_with_existing_draft
+      expect(FastlaneCore::UI).to have_received(:important).with(/draft.*99.*RuStore Console.*lost/)
+    end
+
+    context "with replace_draft: false" do
+      it "stops and leaves the existing draft untouched" do
+        expect { run_with_existing_draft(", replace_draft: false") }
+          .to raise_error(FastlaneCore::Interface::FastlaneError, /draft 99 already exists/i)
+
+        expect(WebMock).not_to have_requested(:delete, /rustore\.ru/)
+        expect(WebMock).not_to have_requested(:post, api("application/#{TEST_PACKAGE}/version"))
+      end
+
+      it "points to rustore_submit" do
+        expect { run_with_existing_draft(", replace_draft: false") }.to raise_error(FastlaneCore::Interface::FastlaneError)
+        expect(FastlaneCore::UI).to have_received(:error).with(/rustore_submit/)
+      end
+    end
+  end
+
+  describe "replace_draft: false without a draft" do
+    before { stub_full_workflow }
+
+    it "creates the draft as usual" do
+      expect { run_lane(", replace_draft: false") }.not_to raise_error
+      expect(WebMock).to have_requested(:post, api("application/#{TEST_PACKAGE}/version"))
     end
   end
 
@@ -319,6 +370,11 @@ RSpec.describe Fastlane::Actions::RustoreUploadAction do
       )
     end
 
+    it "does not read the draft details when it submits" do
+      run_lane
+      expect(WebMock).not_to have_requested(:get, details_url)
+    end
+
     context "when false" do
       it "creates the draft, uploads the files and does not call commit" do
         expect { run_lane(", submit_for_review: false") }.not_to raise_error
@@ -328,10 +384,36 @@ RSpec.describe Fastlane::Actions::RustoreUploadAction do
         expect(WebMock).not_to have_requested(:post, /commit/)
       end
 
-      it "logs the skipped step and reports a draft" do
-        expect(FastlaneCore::UI).to receive(:message).with(/Skipped — submit the draft for moderation from RuStore Console/)
-        expect(FastlaneCore::UI).to receive(:success).with(/versionId=#{TEST_VERSION_ID} uploaded as a draft/)
+      it "says that RuStore Console cannot submit the draft and points to rustore_submit" do
         run_lane(", submit_for_review: false")
+
+        expect(FastlaneCore::UI).to have_received(:important)
+          .with(/not shown in RuStore Console.*rustore_submit\(version_id: #{TEST_VERSION_ID}\)/)
+        expect(FastlaneCore::UI).to have_received(:success)
+          .with(/versionId=#{TEST_VERSION_ID} uploaded as a draft.*rustore_submit/)
+        expect(FastlaneCore::UI).not_to have_received(:message).with(/from RuStore Console/)
+      end
+
+      it "lists the files RuStore holds for the draft" do
+        run_lane(", submit_for_review: false")
+
+        expect(WebMock).to have_requested(:get, details_url).once
+        expect(FastlaneCore::UI).to have_received(:message).with(/release\.aab.*versionCode=300.*38\.5 MB.*main/)
+        expect(FastlaneCore::UI).to have_received(:message).with(/hms\.apk.*versionCode=300.*59\.5 MB.*HMS/)
+      end
+
+      it "still succeeds when RuStore does not return the draft details" do
+        stub_details(nil, status: 404)
+
+        expect { run_lane(", submit_for_review: false") }.not_to raise_error
+        expect(FastlaneCore::UI).to have_received(:success).with(/uploaded as a draft/)
+      end
+
+      it "warns when RuStore reports no files in the draft" do
+        stub_details({ "versionId" => TEST_VERSION_ID, "versionStatus" => "DRAFT", "packages" => [] })
+
+        run_lane(", submit_for_review: false")
+        expect(FastlaneCore::UI).to have_received(:important).with(/RuStore reports no files in draft #{TEST_VERSION_ID}/)
       end
 
       it "shows 'Submit for review: no' in the draft table" do
@@ -340,8 +422,8 @@ RSpec.describe Fastlane::Actions::RustoreUploadAction do
       end
 
       it "warns that update_priority is not sent and does not call commit" do
-        expect(FastlaneCore::UI).to receive(:important).with(/update_priority=3 is not sent/)
         run_lane(", submit_for_review: false, update_priority: 3")
+        expect(FastlaneCore::UI).to have_received(:important).with(/update_priority=3 is not sent.*rustore_submit/)
         expect(WebMock).not_to have_requested(:post, /commit/)
       end
 

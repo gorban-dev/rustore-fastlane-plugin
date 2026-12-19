@@ -86,6 +86,74 @@ RSpec.describe Fastlane::RustorePublish::RustoreClient do
     end
   end
 
+  describe "#version_details" do
+    let(:details_url) { "https://public-api-m.rustore.ru/public/v2/application/#{TEST_PACKAGE}/version/#{TEST_VERSION_ID}" }
+    let(:details) do
+      {
+        "versionId" => TEST_VERSION_ID, "versionStatus" => "DRAFT", "versionName" => "3.0.0",
+        "packages" => [{ "fileName" => "app.aab", "verCode" => 300, "isMainApk" => true, "servicesType" => "Unknown" }]
+      }
+    end
+
+    it "reads the version from the v2 endpoint with the token" do
+      stub_request(:get, details_url)
+        .to_return(status: 200, body: JSON.generate({ code: "OK", body: details }),
+                   headers: { "Content-Type" => "application/json" })
+
+      expect(client.version_details(package_name: TEST_PACKAGE, version_id: TEST_VERSION_ID)).to eq(details)
+      expect(WebMock).to have_requested(:get, details_url).with(headers: { "Public-Token" => TEST_JWE_TOKEN })
+    end
+
+    it "fails on an HTTP error" do
+      stub_request(:get, details_url)
+        .to_return(status: 404, body: JSON.generate({ code: "ERROR", message: "Version not found" }),
+                   headers: { "Content-Type" => "application/json" })
+
+      expect { client.version_details(package_name: TEST_PACKAGE, version_id: TEST_VERSION_ID) }
+        .to raise_error(FastlaneCore::Interface::FastlaneError, /API request failed \[404\].*Version not found/)
+    end
+
+    context "with tolerant: true" do
+      it "returns nil and warns on an HTTP error" do
+        stub_request(:get, details_url)
+          .to_return(status: 404, body: JSON.generate({ code: "ERROR", message: "Version not found" }),
+                     headers: { "Content-Type" => "application/json" })
+
+        expect(client.version_details(package_name: TEST_PACKAGE, version_id: TEST_VERSION_ID, tolerant: true)).to be_nil
+        expect(logger).to have_received(:warning).with(/404/)
+      end
+
+      it "returns nil and warns on a network failure" do
+        stub_request(:get, details_url).to_timeout
+
+        expect(client.version_details(package_name: TEST_PACKAGE, version_id: TEST_VERSION_ID, tolerant: true)).to be_nil
+        expect(logger).to have_received(:warning).with(/version\/#{TEST_VERSION_ID}/)
+      end
+    end
+  end
+
+  describe "#submit_for_review rejections" do
+    let(:commit_url) { api_url("application/#{TEST_PACKAGE}/version/#{TEST_VERSION_ID}/commit?priorityUpdate=0") }
+
+    {
+      "Packages for version with id = 42 Is not found"         => /no APK or AAB.*rustore_upload/,
+      "Version must have at least one main non-HMS apk-file"   => /AAB or a main APK/,
+      "Version must have not only HMS apk-file"                => /AAB or a main APK/
+    }.each do |api_message, hint|
+      it "explains '#{api_message}'" do
+        stub_request(:post, commit_url)
+          .to_return(status: 400, body: JSON.generate({ code: "ERROR", message: api_message }),
+                     headers: { "Content-Type" => "application/json" })
+
+        expect { client.submit_for_review(package_name: TEST_PACKAGE, version_id: TEST_VERSION_ID) }
+          .to raise_error(FastlaneCore::Interface::FastlaneError) { |e|
+            expect(e.message).to include(api_message)
+            expect(e.message.split("→").last).to match(hint)
+          }
+      end
+    end
+  end
+
   # ── File uploads ──────────────────────────────────────────────────────────
 
   describe "#upload_aab" do

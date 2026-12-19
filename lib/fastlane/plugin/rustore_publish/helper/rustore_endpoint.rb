@@ -13,6 +13,8 @@ module Fastlane
     module RustoreEndpoint
       HOST     = "public-api-m.rustore.ru"
       BASE_URL = "https://#{HOST}/public/v1"
+      # Version details, draft editing and screenshots live under v2
+      BASE_URL_V2 = "https://#{HOST}/public/v2"
       AUTH_URL = "https://#{HOST}/public/auth"
       CA_FILE  = File.expand_path("../certs/russian_trusted_root_ca.crt", __dir__)
 

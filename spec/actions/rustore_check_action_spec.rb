@@ -57,6 +57,38 @@ RSpec.describe Fastlane::Actions::RustoreCheckAction do
     end
   end
 
+  context "when the app has a draft" do
+    def draft(fields)
+      { "versionId" => 9, "versionStatus" => "DRAFT", "publishType" => "INSTANTLY", "partialValue" => 25 }.merge(fields)
+    end
+
+    before { stub_auth_success }
+
+    it "shows the publish type and the rollout" do
+      stub_versions(body: { code: "OK", body: { content: [draft("versionName" => "3.0.0", "versionCode" => 300)] } })
+
+      run_check
+      expect(FastlaneCore::UI).to have_received(:message)
+        .with(/versionId=9 .*versionStatus=DRAFT publishType=INSTANTLY partialValue=25$/)
+    end
+
+    it "marks a draft without versionName and versionCode as having no files" do
+      stub_versions(body: { code: "OK", body: { content: [draft("versionName" => nil, "versionCode" => nil)] } })
+
+      run_check
+      expect(FastlaneCore::UI).to have_received(:message).with(/versionId=9 .*versionStatus=DRAFT.* — файлов нет/)
+    end
+
+    it "does not mark a published version" do
+      stub_versions(body: { code: "OK", body: { content: [
+        { "versionId" => 8, "versionName" => nil, "versionCode" => nil, "versionStatus" => "ACTIVE" }
+      ] } })
+
+      run_check
+      expect(FastlaneCore::UI).not_to have_received(:message).with(/файлов нет/)
+    end
+  end
+
   context "when the app has no versions" do
     before do
       stub_auth_success
